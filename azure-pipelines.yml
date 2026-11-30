@@ -1,99 +1,155 @@
 
+# ==========================================================
 # Slingshot CI Pipeline
-# Build + Unit Test + Code Coverage + Artifact
+# Build + Unit Tests + Test Reports + Deployment Artifact
+# ==========================================================
 
 trigger: none
 pr: none
 
+# Dynamic branch input from Slingshot CI Agent
 parameters:
 - name: branchName
-  displayName: Branch Name
+  displayName: Application Branch Name
   type: string
   default: main
 
+# Build Agent
 pool:
   vmImage: 'ubuntu-latest'
 
+# Pipeline Variables
 variables:
   buildConfiguration: 'Release'
   dotnetVersion: '10.x'
+  testProject: 'tests/StudentManagement.Tests/StudentManagement.Tests.csproj'
+  artifactName: 'api-drop'
 
 steps:
 
-# 1. Checkout selected branch
+# ----------------------------------------------------------
+# 1. Checkout Pipeline Repository
+# ----------------------------------------------------------
 - checkout: self
   clean: true
   fetchDepth: 0
   persistCredentials: true
 
-# 2. Install .NET SDK
+# ----------------------------------------------------------
+# 2. Checkout User Selected Application Branch
+# ----------------------------------------------------------
+- bash: |
+    set -e
+
+    echo "Fetching branch: $TARGET_BRANCH"
+
+    git fetch origin "refs/heads/$TARGET_BRANCH"
+    git checkout --force FETCH_HEAD
+
+    echo "Checked out branch successfully."
+    echo "Current commit:"
+    git log -1 --oneline
+
+  displayName: 'Checkout Requested Application Branch'
+  env:
+    TARGET_BRANCH: ${{ parameters.branchName }}
+
+# ----------------------------------------------------------
+# 3. Install .NET SDK
+# ----------------------------------------------------------
 - task: UseDotNet@2
   displayName: 'Install .NET SDK'
   inputs:
     packageType: 'sdk'
     version: '$(dotnetVersion)'
 
-# 3. Restore packages
+# ----------------------------------------------------------
+# 4. Verify .NET SDK
+# ----------------------------------------------------------
+- script: dotnet --info
+  displayName: 'Verify .NET SDK'
+
+# ----------------------------------------------------------
+# 5. Restore NuGet Packages
+# ----------------------------------------------------------
 - task: DotNetCoreCLI@2
   displayName: 'Restore NuGet Packages'
   inputs:
-    command: restore
+    command: 'restore'
     projects: '**/*.sln'
 
-# 4. Build solution
+# ----------------------------------------------------------
+# 6. Build .NET Solution
+# ----------------------------------------------------------
 - task: DotNetCoreCLI@2
   displayName: 'Build .NET Solution'
   inputs:
-    command: build
+    command: 'build'
     projects: '**/*.sln'
-    arguments: '--configuration $(buildConfiguration) --no-restore'
+    arguments: >
+      --configuration $(buildConfiguration)
+      --no-restore
 
-# 5. Execute unit tests
+# ----------------------------------------------------------
+# 7. Execute Unit Tests
+# ----------------------------------------------------------
 - task: DotNetCoreCLI@2
   displayName: 'Execute Unit Tests'
   inputs:
-    command: test
-    projects: '**/*Tests/*.csproj'
+    command: 'test'
+    projects: '$(testProject)'
     arguments: >
       --configuration $(buildConfiguration)
-      --no-build
-      --logger trx
-      --collect:"XPlat Code Coverage"
-    publishTestResults: true
+      --logger "trx;LogFileName=StudentManagement.Tests.trx"
+      --results-directory "$(Agent.TempDirectory)/TestResults"
+      --verbosity normal
+    publishTestResults: false
 
-# 6. Publish code coverage
-- task: PublishCodeCoverageResults@2
-  displayName: 'Publish Code Coverage'
+# ----------------------------------------------------------
+# 8. Publish Unit Test Results
+# ----------------------------------------------------------
+- task: PublishTestResults@2
+  displayName: 'Publish Unit Test Results'
   condition: succeededOrFailed()
   inputs:
-    summaryFileLocation: '$(Agent.TempDirectory)/**/coverage.cobertura.xml'
-    failIfCoverageEmpty: false
+    testResultsFormat: 'VSTest'
+    testResultsFiles: '**/*.trx'
+    searchFolder: '$(Agent.TempDirectory)/TestResults'
+    mergeTestResults: true
+    failTaskOnFailedTests: true
+    testRunTitle: 'StudentManagement Unit Tests'
 
-# 7. Publish Web API
+# ----------------------------------------------------------
+# 9. Publish .NET Web API
+# ----------------------------------------------------------
 - task: DotNetCoreCLI@2
   displayName: 'Publish .NET API'
   inputs:
-    command: publish
+    command: 'publish'
     publishWebProjects: true
     arguments: >
       --configuration $(buildConfiguration)
       --output $(Build.ArtifactStagingDirectory)/publish
     zipAfterPublish: false
 
-# 8. Create deployment ZIP
+# ----------------------------------------------------------
+# 10. Create Deployment ZIP
+# ----------------------------------------------------------
 - task: ArchiveFiles@2
   displayName: 'Create Deployment ZIP'
   inputs:
     rootFolderOrFile: '$(Build.ArtifactStagingDirectory)/publish'
     includeRootFolder: false
-    archiveType: zip
+    archiveType: 'zip'
     archiveFile: '$(Build.ArtifactStagingDirectory)/api.zip'
     replaceExistingArchive: true
 
-# 9. Publish artifact for CD pipeline
+# ----------------------------------------------------------
+# 11. Publish Artifact for CD Pipeline
+# ----------------------------------------------------------
 - task: PublishPipelineArtifact@1
   displayName: 'Publish Deployment Artifact'
   inputs:
     targetPath: '$(Build.ArtifactStagingDirectory)/api.zip'
-    artifact: 'api-drop'
-    publishLocation: pipeline
+    artifact: '$(artifactName)'
+    publishLocation: 'pipeline'
