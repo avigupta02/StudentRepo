@@ -1,0 +1,99 @@
+
+# Slingshot CI Pipeline
+# Build + Unit Test + Code Coverage + Artifact
+
+trigger: none
+pr: none
+
+parameters:
+- name: branchName
+  displayName: Branch Name
+  type: string
+  default: main
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  buildConfiguration: 'Release'
+  dotnetVersion: '10.x'
+
+steps:
+
+# 1. Checkout selected branch
+- checkout: self
+  clean: true
+  fetchDepth: 0
+  ref: refs/heads/${{ parameters.branchName }}
+
+# 2. Install .NET SDK
+- task: UseDotNet@2
+  displayName: 'Install .NET SDK'
+  inputs:
+    packageType: 'sdk'
+    version: '$(dotnetVersion)'
+
+# 3. Restore packages
+- task: DotNetCoreCLI@2
+  displayName: 'Restore NuGet Packages'
+  inputs:
+    command: restore
+    projects: '**/*.sln'
+
+# 4. Build solution
+- task: DotNetCoreCLI@2
+  displayName: 'Build .NET Solution'
+  inputs:
+    command: build
+    projects: '**/*.sln'
+    arguments: '--configuration $(buildConfiguration) --no-restore'
+
+# 5. Execute unit tests
+- task: DotNetCoreCLI@2
+  displayName: 'Execute Unit Tests'
+  inputs:
+    command: test
+    projects: '**/*Tests/*.csproj'
+    arguments: >
+      --configuration $(buildConfiguration)
+      --no-build
+      --logger trx
+      --collect:"XPlat Code Coverage"
+    publishTestResults: true
+
+# 6. Publish code coverage
+- task: PublishCodeCoverageResults@2
+  displayName: 'Publish Code Coverage'
+  condition: succeededOrFailed()
+  inputs:
+    summaryFileLocation: '$(Agent.TempDirectory)/**/coverage.cobertura.xml'
+    failIfCoverageEmpty: false
+
+# 7. Publish Web API
+- task: DotNetCoreCLI@2
+  displayName: 'Publish .NET API'
+  inputs:
+    command: publish
+    publishWebProjects: true
+    arguments: >
+      --configuration $(buildConfiguration)
+      --output $(Build.ArtifactStagingDirectory)/publish
+    zipAfterPublish: false
+
+# 8. Create deployment ZIP
+- task: ArchiveFiles@2
+  displayName: 'Create Deployment ZIP'
+  inputs:
+    rootFolderOrFile: '$(Build.ArtifactStagingDirectory)/publish'
+    includeRootFolder: false
+    archiveType: zip
+    archiveFile: '$(Build.ArtifactStagingDirectory)/api.zip'
+    replaceExistingArchive: true
+
+# 9. Publish artifact for CD pipeline
+- task: PublishPipelineArtifact@1
+  displayName: 'Publish Deployment Artifact'
+  inputs:
+    targetPath: '$(Build.ArtifactStagingDirectory)/api.zip'
+    artifact: 'api-drop'
+    publishLocation: pipeline
