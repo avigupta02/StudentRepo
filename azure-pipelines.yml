@@ -24,7 +24,7 @@ steps:
 - checkout: self
   clean: true
   fetchDepth: 0
-  ref: refs/heads/${{ parameters.branchName }}
+  persistCredentials: true
 
 # 2. Install .NET SDK
 - task: UseDotNet@2
